@@ -1,0 +1,6 @@
+[config]
+reload = false
+
+[templates.zed]
+input_path = './matugen/templates/zed.json'
+output_path = '~/.config/zed/themes/dankmatugen.json'

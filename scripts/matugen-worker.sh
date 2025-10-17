@@ -70,23 +70,23 @@ build_once() {
     cat "$SHELL_DIR/matugen/configs/niri.toml" >> "$TMP_CFG"
     echo "" >> "$TMP_CFG"
   fi
-  
+
   if command -v qt5ct >/dev/null 2>&1; then
     cat "$SHELL_DIR/matugen/configs/qt5ct.toml" >> "$TMP_CFG"
     echo "" >> "$TMP_CFG"
   fi
-  
+
   if command -v qt6ct >/dev/null 2>&1; then
     cat "$SHELL_DIR/matugen/configs/qt6ct.toml" >> "$TMP_CFG"
     echo "" >> "$TMP_CFG"
   fi
-  
+
   if [ "$mode" = "light" ]; then
     COLLOID_TEMPLATE="$SHELL_DIR/matugen/templates/gtk3-colloid-light.css"
   else
     COLLOID_TEMPLATE="$SHELL_DIR/matugen/templates/gtk3-colloid-dark.css"
   fi
-  
+
   sed -i "/\[templates\.gtk3\]/,/^$/ s|input_path = './matugen/templates/gtk-colors.css'|input_path = '$COLLOID_TEMPLATE'|" "$TMP_CFG"
   sed -i "s|input_path = './matugen/templates/|input_path = '$SHELL_DIR/matugen/templates/|g" "$TMP_CFG"
 
@@ -107,46 +107,73 @@ build_once() {
     *)
       echo "unknown kind: $kind" >&2; popd >/dev/null; return 2;;
   esac
-  
+
   TMP_CONTENT_CFG="$(mktemp)"
   echo "[config]" > "$TMP_CONTENT_CFG"
   echo "" >> "$TMP_CONTENT_CFG"
-  
+
   if command -v ghostty >/dev/null 2>&1; then
     cat "$SHELL_DIR/matugen/configs/ghostty.toml" >> "$TMP_CONTENT_CFG"
     sed -i "s|input_path = './matugen/templates/|input_path = '$SHELL_DIR/matugen/templates/|g" "$TMP_CONTENT_CFG"
     echo "" >> "$TMP_CONTENT_CFG"
   fi
-  
+
   if command -v kitty >/dev/null 2>&1; then
     cat "$SHELL_DIR/matugen/configs/kitty.toml" >> "$TMP_CONTENT_CFG"
     sed -i "s|input_path = './matugen/templates/|input_path = '$SHELL_DIR/matugen/templates/|g" "$TMP_CONTENT_CFG"
     echo "" >> "$TMP_CONTENT_CFG"
   fi
-  
+
   if command -v dgop >/dev/null 2>&1; then
     cat "$SHELL_DIR/matugen/configs/dgop.toml" >> "$TMP_CONTENT_CFG"
     sed -i "s|input_path = './matugen/templates/|input_path = '$SHELL_DIR/matugen/templates/|g" "$TMP_CONTENT_CFG"
     echo "" >> "$TMP_CONTENT_CFG"
   fi
-  
+
+  if command -v zed >/dev/null 2>&1; then
+    # Add config section header if not already present
+    if ! grep -q "\[config\]" "$SHELL_DIR/matugen/configs/zed.toml"; then
+      TMP_ZED_CFG="$(mktemp)"
+      echo "[config]" > "$TMP_ZED_CFG"
+      echo "reload = false" >> "$TMP_ZED_CFG"
+      echo "" >> "$TMP_ZED_CFG"
+      cat "$SHELL_DIR/matugen/configs/zed.toml" >> "$TMP_ZED_CFG"
+      mv "$TMP_ZED_CFG" "$SHELL_DIR/matugen/configs/zed.toml"
+    fi
+
+    cat "$SHELL_DIR/matugen/configs/zed.toml" >> "$TMP_CONTENT_CFG"
+    # Fix the path to be absolute instead of relative
+    sed -i "s|input_path = './matugen/templates/|input_path = '$SHELL_DIR/matugen/templates/|g" "$TMP_CONTENT_CFG"
+    sed -i "s|input_path = 'matugen/templates/|input_path = '$SHELL_DIR/matugen/templates/|g" "$TMP_CONTENT_CFG"
+    sed -i "s|output_path = '~/.config/zed/themes/dankmatugen.json'|output_path = '$HOME/.config/zed/themes/dankmatugen.json'|g" "$TMP_CONTENT_CFG"
+    echo "" >> "$TMP_CONTENT_CFG"
+
+    # Ensure Zed themes directory exists
+    mkdir -p "$HOME/.config/zed/themes" 2>/dev/null || true
+    echo "Prepared Zed theme configuration"
+  fi
+
   if [[ -s "$TMP_CONTENT_CFG" ]] && grep -q '\[templates\.' "$TMP_CONTENT_CFG"; then
+    echo "Generating application-specific themes..."
     case "$kind" in
       image)
-        matugen -c "$TMP_CONTENT_CFG" image "$value" "${MAT_MODE[@]}" >/dev/null
+        # Run with verbose flag for better diagnostics
+        matugen -v -c "$TMP_CONTENT_CFG" image "$value" "${MAT_MODE[@]}"
         ;;
       hex)
-        matugen -c "$TMP_CONTENT_CFG" color hex "$value" "${MAT_MODE[@]}" >/dev/null
+        # Run with verbose flag for better diagnostics
+        matugen -v -c "$TMP_CONTENT_CFG" color hex "$value" "${MAT_MODE[@]}"
         ;;
     esac
+    echo "✅ Application-specific theme generation complete"
   fi
-  
+
   rm -f "$TMP_CONTENT_CFG"
   popd >/dev/null
 
   echo "$JSON" | grep -q '"primary"' || { echo "matugen JSON missing primary" >&2; return 2; }
   printf "%s" "$JSON" > "$LAST_JSON"
-  
+
   if [ "$mode" = "light" ]; then
     SECTION=$(echo "$JSON" | sed -n 's/.*"light":{\([^}]*\)}.*/\1/p')
   else
@@ -183,6 +210,39 @@ build_once() {
   elif command -v gsettings >/dev/null 2>&1; then
     gsettings set org.gnome.desktop.interface color-scheme "$COLOR_SCHEME" 2>/dev/null || true
     [[ "$icon" != "System Default" && -n "$icon" ]] && gsettings set org.gnome.desktop.interface icon-theme "$icon" 2>/dev/null || true
+  fi
+
+  if command -v zed >/dev/null 2>&1 && [[ -d "$HOME/.config/zed/themes" ]]; then
+    OUT=$("$SHELL_DIR/matugen/dank16.py" "$PRIMARY" $([[ "$mode" == "light" ]] && echo --light) ${HONOR:+--honor-primary "$HONOR"} ${SURFACE:+--background "$SURFACE"} --zed 2>/dev/null || true)
+    if [[ -n "${OUT:-}" ]]; then
+      TMP="$(mktemp)"
+      printf "%s\n" "$OUT" > "$TMP"
+      mv "$TMP" "$HOME/.config/zed/themes/dank16.json"
+      echo "✅ Applied Dank16 theme to Zed"
+    fi
+  fi
+
+
+
+
+  # Apply Hyprland border colors if running under Hyprland
+  if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    # Extract RGB values from hex color codes
+    if [ -n "$HONOR" ] && [ -n "$PRIMARY" ]; then
+      PRIMARY_RGB=$(echo "$HONOR" | sed -E 's/#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})/printf "%d,%d,%d" 0x\1 0x\2 0x\3/e')
+      CONTAINER_RGB=$(echo "$PRIMARY" | sed -E 's/#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})/printf "%d,%d,%d" 0x\1 0x\2 0x\3/e')
+
+      # Only call the script if we successfully extracted both colors
+      if [ -n "$PRIMARY_RGB" ] && [ -n "$CONTAINER_RGB" ]; then
+        "$SHELL_DIR/scripts/active_color.sh" "$PRIMARY_RGB" "$CONTAINER_RGB" >/dev/null 2>&1 || true
+      else
+        # Fall back to running without arguments (will use color file)
+        "$SHELL_DIR/scripts/active_color.sh" >/dev/null 2>&1 || true
+      fi
+    else
+      # Fall back to running without arguments (will use color file)
+      "$SHELL_DIR/scripts/active_color.sh" >/dev/null 2>&1 || true
+    fi
   fi
 }
 
